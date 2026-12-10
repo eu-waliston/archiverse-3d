@@ -1,0 +1,12 @@
+{
+  "name": "archiverse-3d",
+  "private": true,
+  "scripts": {
+    "test": "npm -w @archiverse/geometry test",
+    "typecheck": "npm -w @archiverse/geometry run typecheck && npm -w frontend run typecheck && npm -w backend run typecheck",
+    "dev:frontend": "npm -w frontend run dev",
+    "dev:backend": "npm -w backend run dev",
+    "db:up": "docker compose up -d db",
+    "db:migrate": "npm -w backend run db:migrate"
+  }
+}
