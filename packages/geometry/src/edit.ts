@@ -1,5 +1,6 @@
-import type { FloorPlan, Opening, Wall } from './schema';
-import { Vec2, dist, projectOnSegment, sub, unit, dot } from './vec';
+import type { Floor, FloorPlan, Opening, Plan, Wall } from './schema';
+import { emptyFloor } from './schema';
+import { TOL, Vec2, add, dist, dot, mul, projectOnSegment, sub, unit } from './vec';
 
 let counter = 0;
 export const newId = (prefix: string) =>
@@ -44,3 +45,68 @@ export function rectangleWalls(x: number, y: number, w: number, d: number, thick
 
 /** Posição (m) do ponto sobre a parede a partir de `a`. */
 export const offsetAlong = (w: Wall, p: Vec2) => dot(sub(p, w.a), unit(sub(w.b, w.a)));
+
+/* ---------- operações puras de edição (usadas pelo editor e testadas aqui) ---------- */
+
+const NODE_TOL = TOL * 2;
+const near = (a: Vec2, b: Vec2) => dist(a, b) <= NODE_TOL;
+
+/** Mantém cada abertura inteira dentro da sua parede (afasta de extremidades). */
+export function clampOpenings<T extends FloorPlan>(f: T): T {
+  const byId = new Map(f.walls.map((w) => [w.id, w]));
+  return {
+    ...f,
+    openings: f.openings.map((o) => {
+      const w = byId.get(o.wallId);
+      if (!w) return o;
+      const lo = o.width / 2 + 0.15, hi = wallLength(w) - o.width / 2 - 0.15;
+      if (hi < lo) return o;
+      const off = Math.min(hi, Math.max(lo, o.offset));
+      return off === o.offset ? o : { ...o, offset: +off.toFixed(3) };
+    }),
+  };
+}
+
+/** Move um nó (todas as extremidades coincidentes em `from`), mantendo as paredes ligadas. */
+export function moveNode<T extends FloorPlan>(f: T, from: Vec2, to: Vec2): T {
+  const mv = (p: Vec2): [number, number] => (near(p, from) ? [to[0], to[1]] : [p[0], p[1]]);
+  return clampOpenings({ ...f, walls: f.walls.map((w) => ({ ...w, a: mv(w.a), b: mv(w.b) })) });
+}
+
+/** Translada uma parede; paredes ligadas nas extremidades acompanham (esticam). */
+export function translateWall<T extends FloorPlan>(f: T, id: string, delta: Vec2): T {
+  const w = f.walls.find((x) => x.id === id);
+  if (!w) return f;
+  const [wa, wb] = [w.a, w.b];
+  const mv = (p: Vec2): [number, number] => {
+    const q = near(p, wa) || near(p, wb) ? add(p, delta) : p;
+    return [q[0], q[1]];
+  };
+  return clampOpenings({ ...f, walls: f.walls.map((x) => ({ ...x, a: mv(x.a), b: mv(x.b) })) });
+}
+
+/** Ajusta o comprimento movendo a extremidade `b` ao longo da direção da parede. */
+export function setWallLength<T extends FloorPlan>(f: T, id: string, length: number): T {
+  const w = f.walls.find((x) => x.id === id);
+  if (!w || !(length >= 0.2)) return f;
+  const d = unit(sub(w.b, w.a));
+  const nb = add(w.a, mul(d, length));
+  return moveNode(f, w.b, [+nb[0].toFixed(4), +nb[1].toFixed(4)]);
+}
+
+export const patchWall = <T extends FloorPlan>(f: T, id: string, patch: Partial<Pick<Wall, 'thickness' | 'height' | 'color'>>): T =>
+  clampOpenings({ ...f, walls: f.walls.map((w) => (w.id === id ? { ...w, ...patch } : w)) });
+
+export const patchOpening = <T extends FloorPlan>(f: T, id: string, patch: Partial<Omit<Opening, 'id' | 'wallId'>>): T =>
+  clampOpenings({ ...f, openings: f.openings.map((o) => (o.id === id ? { ...o, ...patch } : o)) });
+
+/** Novo pavimento acima do último (elevação = topo da parede mais alta + laje de 20 cm). */
+export function addFloorAbove(plan: Plan): Plan {
+  const top = plan.floors[plan.floors.length - 1];
+  const h = Math.max(2.8, ...top.walls.map((w) => w.height));
+  const n = plan.floors.length + 1;
+  return { ...plan, floors: [...plan.floors, emptyFloor(newId('floor'), `Pavimento ${n}`, +(top.elevation + h + 0.2).toFixed(2))] };
+}
+
+/** Atualiza um pavimento por id. */
+export const mapFloor = (plan: Plan, id: string, fn: (f: Floor) => Floor): Plan => ({ ...plan, floors: plan.floors.map((f) => (f.id === id ? fn(f) : f)) });

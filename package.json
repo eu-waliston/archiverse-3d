@@ -1,12 +1,23 @@
 {
   "name": "archiverse-3d",
   "private": true,
+  "workspaces": [
+    "packages/*",
+    "frontend",
+    "backend"
+  ],
   "scripts": {
-    "test": "npm -w @archiverse/geometry test",
+    "test": "npm -w @archiverse/geometry test && npm -w frontend test && npm -w backend test",
     "typecheck": "npm -w @archiverse/geometry run typecheck && npm -w frontend run typecheck && npm -w backend run typecheck",
     "dev:frontend": "npm -w frontend run dev",
     "dev:backend": "npm -w backend run dev",
     "db:up": "docker compose up -d db",
-    "db:migrate": "npm -w backend run db:migrate"
+    "db:migrate": "npm -w backend run db:migrate",
+    "e2e": "playwright test",
+    "build:backend": "npm -w backend run build"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.0",
+    "@sparticuz/chromium": "^158.0.1"
   }
 }

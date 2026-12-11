@@ -32,8 +32,26 @@ export function activeEdges(g: Graph): Set<number> {
  * com o interior à esquerda (sentido anti-horário no plano matemático).
  * Apenas faces limitadas (área > 0) são retornadas.
  */
+export interface Face { half: HalfEdge[]; area: number; component: number }
+
+/** Componente conexa (por arestas ativas) de cada nó; -1 para nós isolados/pendentes. */
+export function componentsOf(g: Graph, alive = activeEdges(g)): number[] {
+  const parent = g.nodes.map((_, i) => i);
+  const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i])));
+  for (const i of alive) parent[find(g.edges[i].n1)] = find(g.edges[i].n2);
+  const used = new Set<number>();
+  for (const i of alive) { used.add(g.edges[i].n1); used.add(g.edges[i].n2); }
+  return g.nodes.map((_, i) => (used.has(i) ? find(i) : -1));
+}
+
 export function findFaces(g: Graph): HalfEdge[][] {
+  return findAllFaces(g).filter((f) => f.area > TOL * TOL).map((f) => f.half);
+}
+
+/** Todas as faces, inclusive a face externa (área negativa) de cada componente. */
+export function findAllFaces(g: Graph): Face[] {
   const alive = activeEdges(g);
+  const comp = componentsOf(g, alive);
   const out: HalfEdge[][] = g.nodes.map(() => []);
   for (const i of alive) {
     const e = g.edges[i];
@@ -45,7 +63,7 @@ export function findFaces(g: Graph): HalfEdge[][] {
 
   const visited = new Set<string>();
   const key = (h: HalfEdge) => `${h.edge}:${h.from}`;
-  const faces: HalfEdge[][] = [];
+  const faces: Face[] = [];
   for (const list of out) {
     for (const start of list) {
       if (visited.has(key(start))) continue;
@@ -59,7 +77,7 @@ export function findFaces(g: Graph): HalfEdge[][] {
         const twin = around.findIndex((x) => x.edge === h.edge);
         h = around[(twin - 1 + around.length) % around.length];
       }
-      if (signedArea(face.map((x) => g.nodes[x.from])) > TOL * TOL) faces.push(face);
+      faces.push({ half: face, area: signedArea(face.map((x) => g.nodes[x.from])), component: comp[face[0].from] });
     }
   }
   return faces;

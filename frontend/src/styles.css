@@ -31,3 +31,11 @@ footer{padding:6px 14px;border-top:1px solid var(--line);color:var(--mute);font-
 .modal{position:fixed;inset:0;background:#0006;display:grid;place-items:center;padding:16px}
 .modal .card{width:min(520px,100%);max-height:80vh;overflow:auto}
 @media(max-width:760px){main{grid-template-columns:1fr;grid-template-rows:1fr 1fr}.pane+.pane{border-left:0;border-top:1px solid var(--line)}}
+.tabs{display:flex;gap:4px;padding:6px 14px;border-bottom:1px solid var(--line);background:var(--panel);flex-wrap:wrap}
+.props{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;padding:6px 14px;border-bottom:1px solid var(--line);min-height:40px}
+.props select,header select{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:4px 6px;color:inherit;font:inherit}
+.chip{background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:2px 10px;font-size:12px}
+.swatches{display:inline-flex;gap:4px}.swatch{width:22px;height:22px;padding:0;border-radius:50%}
+.swatch[aria-pressed=true]{outline:2px solid var(--accent);outline-offset:1px}
+.banner{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 14px;background:#fff3cd;color:#4a3b00;border-bottom:1px solid #e6c200}
+.pad{padding:16px}

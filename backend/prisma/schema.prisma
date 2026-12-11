@@ -8,27 +8,42 @@ datasource db {
 }
 
 model User {
-  id           String    @id @default(uuid())
-  email        String    @unique
-  name         String
-  passwordHash String
-  createdAt    DateTime  @default(now())
-  projects     Project[]
+  id            String         @id @default(uuid())
+  email         String         @unique
+  name          String
+  passwordHash  String
+  createdAt     DateTime       @default(now())
+  projects      Project[]
+  refreshTokens RefreshToken[]
 }
 
-/// A planta é guardada como documento estruturado (paredes, aberturas) validado pelo
-/// pacote @archiverse/geometry. Cômodos e áreas são DERIVADOS e não persistidos.
+/// Refresh token rotativo. Só o hash SHA-256 é guardado.
+model RefreshToken {
+  id        String    @id @default(uuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String    @unique
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
+}
+
+/// A planta é um documento estruturado (Plan v2) validado por @archiverse/geometry.
+/// `revision` = controle de concorrência otimista; `versionSeq` = contador atômico de versões.
 model Project {
-  id            String           @id @default(uuid())
-  ownerId       String
-  owner         User             @relation(fields: [ownerId], references: [id], onDelete: Cascade)
-  name          String
-  status        String           @default("draft")
-  plan          Json
-  schemaVersion Int              @default(1)
-  createdAt     DateTime         @default(now())
-  updatedAt     DateTime         @updatedAt
-  versions      ProjectVersion[]
+  id         String           @id @default(uuid())
+  ownerId    String
+  owner      User             @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  name       String
+  status     String           @default("draft")
+  plan       Json
+  revision   Int              @default(1)
+  versionSeq Int              @default(0)
+  createdAt  DateTime         @default(now())
+  updatedAt  DateTime         @updatedAt
+  versions   ProjectVersion[]
 
   @@index([ownerId, updatedAt])
 }

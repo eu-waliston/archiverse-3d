@@ -1,5 +1,7 @@
 export * from './vec';
 export * from './schema';
+export * from './migrate';
+export * from './catalog';
 export * from './graph';
 export * from './faces';
 export * from './joins';

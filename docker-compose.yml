@@ -7,5 +7,21 @@ services:
       POSTGRES_DB: archiverse
     ports: ["5432:5432"]
     volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U archiverse"]
+      interval: 5s
+      retries: 10
+
+  # docker compose --profile full up --build   (API containerizada; exige JWT_SECRET no ambiente)
+  api:
+    profiles: ["full"]
+    build: { context: ., dockerfile: backend/Dockerfile }
+    depends_on: { db: { condition: service_healthy } }
+    environment:
+      DATABASE_URL: postgresql://archiverse:archiverse@db:5432/archiverse?schema=public
+      JWT_SECRET: ${JWT_SECRET:?defina JWT_SECRET com 32+ caracteres}
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:5173}
+    ports: ["3001:3001"]
+
 volumes:
   pgdata:

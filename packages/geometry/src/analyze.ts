@@ -1,4 +1,4 @@
-import { findFaces, HalfEdge, activeEdges } from './faces';
+import { findAllFaces, HalfEdge, activeEdges } from './faces';
 import { Graph, planarize } from './graph';
 import { clipPolygonU, computeCorners, edgeFootprint } from './joins';
 import type { FloorPlan } from './schema';
@@ -20,8 +20,10 @@ export interface Room {
   polygon: Vec2[];
   /** Contorno interno (face das paredes). */
   interior: Vec2[];
+  /** Furos (pátios/ilhas): contornos internos, na face externa das paredes da ilha. */
+  holes: Vec2[][];
   area: number; // entre eixos
-  interiorArea: number; // útil
+  interiorArea: number; // útil (já desconta furos)
   perimeter: number;
   interiorPerimeter: number;
   centroid: Vec2;
@@ -88,25 +90,40 @@ export function analyzeFloorPlan(plan: FloorPlan): Analysis {
     if (!alive.has(i)) issues.push({ severity: 'warning', code: 'dangling-wall', message: 'Parede com extremidade solta não delimita cômodo.', refId: e.wallId });
   });
 
-  // Cômodos
-  const rooms: Room[] = findFaces(graph).map((face) => {
+  // Cômodos (faces positivas) e furos (face externa de componentes aninhados)
+  const faces = findAllFaces(graph);
+  const drafts = faces.filter((f) => f.area > TOL * TOL).map((f) => {
+    const face = f.half;
     const polygon = face.map((h) => graph.nodes[h.from]);
     if (new Set(face.map((h) => h.from)).size !== face.length) {
-      issues.push({ severity: 'warning', code: 'complex-face', message: 'Cômodo com paredes internas soltas ou ilhas; a área interna pode ser imprecisa.' });
+      issues.push({ severity: 'warning', code: 'complex-face', message: 'Cômodo com paredes internas soltas; a área interna pode ser imprecisa.' });
     }
-    const interior = interiorPolygon(graph, face);
     const edgeIds = face.map((h) => graph.edges[h.edge].id).sort();
     return {
-      id: `room-${hash(edgeIds.join('|'))}`,
-      polygon, interior,
-      area: signedArea(polygon),
-      interiorArea: Math.max(0, signedArea(interior)),
-      perimeter: polygonPerimeter(polygon),
-      interiorPerimeter: polygonPerimeter(interior),
-      centroid: polygonCentroid(interior.length ? interior : polygon),
-      edgeIds,
+      id: `room-${hash(edgeIds.join('|'))}`, polygon, interior: interiorPolygon(graph, face), holes: [] as Vec2[][],
+      area: f.area, interiorArea: 0, perimeter: polygonPerimeter(polygon), interiorPerimeter: 0,
+      centroid: [0, 0] as Vec2, edgeIds, _comp: f.component, _area: f.area,
     };
   });
+  for (const f of faces.filter((x) => x.area < -TOL * TOL)) {
+    const probe = graph.nodes[f.half[0].from];
+    let host: (typeof drafts)[number] | null = null;
+    for (const r of drafts) {
+      if (r._comp === f.component || !pointInPolygon(probe, r.polygon)) continue;
+      if (!host || r._area < host._area) host = r;
+    }
+    if (host) {
+      host.holes.push(interiorPolygon(graph, f.half));
+      host.area -= Math.abs(f.area);
+    }
+  }
+  for (const r of drafts) {
+    const holeArea = r.holes.reduce((s, h) => s + Math.abs(signedArea(h)), 0);
+    r.interiorArea = Math.max(0, signedArea(r.interior) - holeArea);
+    r.interiorPerimeter = polygonPerimeter(r.interior) + r.holes.reduce((s, h) => s + polygonPerimeter(h), 0);
+    r.centroid = polygonCentroid(r.interior.length ? r.interior : r.polygon);
+  }
+  const rooms: Room[] = drafts.map(({ _comp, _area, ...r }) => r);
 
   // Aberturas: mapear para arestas e validar
   const byWall = new Map<string, number[]>();
@@ -191,4 +208,9 @@ export function analyzeFloorPlan(plan: FloorPlan): Analysis {
 
 /** Atalho para o backend/CI: há algum erro geométrico? */
 export const hasErrors = (a: Analysis) => a.issues.some((i) => i.severity === 'error');
-export { pointInPolygon };
+
+/** Analisa todos os pavimentos de uma planta. */
+export function analyzePlan(plan: { floors: readonly ({ id: string } & FloorPlan)[] }) {
+  return plan.floors.map((f) => ({ floorId: f.id, analysis: analyzeFloorPlan(f) }));
+}
+

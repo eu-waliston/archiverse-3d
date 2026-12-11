@@ -1,84 +1,81 @@
-import { FloorPlan } from '@archiverse/geometry';
+import { emptyPlan } from '@archiverse/geometry';
 import { Router } from 'express';
 import { z } from 'zod';
-import { prisma } from '../db';
-import { ah } from '../errors';
+import { ah, HttpError } from '../errors';
 import { AuthedRequest, requireAuth } from '../middleware/auth';
-import { createProject, ownedProject, restoreVersion, savePlan, snapshot, validatePlan } from '../projectService';
+import { AUTO_VERSION_INTERVAL_MS, validatePlan } from '../projectService';
+import type { ProjectMeta, ProjectRec, Repo } from '../repo';
 
 const Name = z.string().trim().min(1).max(120);
+const Rev = z.number().int().min(1);
 const uid = (req: unknown) => (req as AuthedRequest).userId;
-const meta = (p: { id: string; name: string; status: string; createdAt: Date; updatedAt: Date }) =>
-  ({ id: p.id, name: p.name, status: p.status, createdAt: p.createdAt, updatedAt: p.updatedAt });
+const meta = (p: ProjectMeta) => ({ id: p.id, name: p.name, status: p.status, revision: p.revision, createdAt: p.createdAt, updatedAt: p.updatedAt });
+const full = (p: ProjectRec) => ({ ...meta(p), plan: p.plan });
+const found = <T>(v: T | null): T => { if (v === null) throw new HttpError(404, 'Projeto não encontrado'); return v; };
 
-export const projectsRouter = Router();
-projectsRouter.use(requireAuth);
+export function projectsRouter(repo: Repo) {
+  const r = Router();
+  r.use(requireAuth);
 
-projectsRouter.get('/', ah(async (req, res) => {
-  const list = await prisma.project.findMany({ where: { ownerId: uid(req) }, orderBy: { updatedAt: 'desc' }, select: { id: true, name: true, status: true, createdAt: true, updatedAt: true } });
-  res.json({ projects: list });
-}));
+  r.get('/', ah(async (req, res) => { res.json({ projects: (await repo.projects.list(uid(req))).map(meta) }); }));
 
-projectsRouter.post('/', ah(async (req, res) => {
-  const body = z.object({ name: Name, plan: z.unknown().optional() }).parse(req.body);
-  const v = body.plan ? validatePlan(body.plan) : null;
-  const p = await createProject(uid(req), body.name, v?.plan);
-  res.status(201).json({ project: { ...meta(p), plan: p.plan }, issues: v?.issues ?? [] });
-}));
+  r.post('/', ah(async (req, res) => {
+    const body = z.object({ name: Name, plan: z.unknown().optional() }).parse(req.body);
+    const v = body.plan ? validatePlan(body.plan) : null;
+    const p = await repo.projects.create(uid(req), body.name, v?.plan ?? emptyPlan());
+    res.status(201).json({ project: full(p), issues: v?.issues ?? [] });
+  }));
 
-projectsRouter.get('/:id', ah(async (req, res) => {
-  const p = await ownedProject(req.params.id, uid(req));
-  res.json({ project: { ...meta(p), plan: p.plan } });
-}));
+  r.get('/:id', ah(async (req, res) => {
+    const p = found(await repo.projects.get(req.params.id, uid(req)));
+    res.json({ project: full({ ...p, plan: validatePlan(p.plan).plan }) }); // migra planos antigos ao ler
+  }));
 
-projectsRouter.put('/:id', ah(async (req, res) => {
-  await ownedProject(req.params.id, uid(req));
-  const { plan } = z.object({ plan: z.unknown() }).parse(req.body);
-  const v = validatePlan(plan);
-  const p = await savePlan(req.params.id, v.plan);
-  res.json({ project: meta(p), issues: v.issues, summary: v.summary });
-}));
+  r.put('/:id', ah(async (req, res) => {
+    const { plan, baseRevision } = z.object({ plan: z.unknown(), baseRevision: Rev }).parse(req.body);
+    const v = validatePlan(plan);
+    const p = found(await repo.projects.savePlan(req.params.id, uid(req), v.plan, baseRevision, AUTO_VERSION_INTERVAL_MS));
+    res.json({ project: meta(p), issues: v.issues, summary: v.summary });
+  }));
 
-projectsRouter.patch('/:id', ah(async (req, res) => {
-  await ownedProject(req.params.id, uid(req));
-  const data = z.object({ name: Name.optional(), status: z.enum(['draft', 'active', 'archived']).optional() }).parse(req.body);
-  res.json({ project: meta(await prisma.project.update({ where: { id: req.params.id }, data })) });
-}));
+  r.patch('/:id', ah(async (req, res) => {
+    const d = z.object({ name: Name.optional(), status: z.enum(['draft', 'active', 'archived']).optional() }).parse(req.body);
+    res.json({ project: meta(found(await repo.projects.update(req.params.id, uid(req), d))) });
+  }));
 
-projectsRouter.delete('/:id', ah(async (req, res) => {
-  await ownedProject(req.params.id, uid(req));
-  await prisma.project.delete({ where: { id: req.params.id } });
-  res.status(204).end();
-}));
+  r.delete('/:id', ah(async (req, res) => {
+    if (!(await repo.projects.remove(req.params.id, uid(req)))) throw new HttpError(404, 'Projeto não encontrado');
+    res.status(204).end();
+  }));
 
-projectsRouter.post('/:id/duplicate', ah(async (req, res) => {
-  const src = await ownedProject(req.params.id, uid(req));
-  const copy = await createProject(uid(req), `${src.name} (cópia)`, src.plan as unknown as FloorPlan);
-  res.status(201).json({ project: meta(copy) });
-}));
+  r.post('/:id/duplicate', ah(async (req, res) => {
+    const src = found(await repo.projects.get(req.params.id, uid(req)));
+    res.status(201).json({ project: meta(await repo.projects.create(uid(req), `${src.name} (cópia)`, validatePlan(src.plan).plan)) });
+  }));
 
-projectsRouter.get('/:id/versions', ah(async (req, res) => {
-  await ownedProject(req.params.id, uid(req));
-  const versions = await prisma.projectVersion.findMany({ where: { projectId: req.params.id }, orderBy: { number: 'desc' }, take: 100, select: { number: true, note: true, auto: true, createdAt: true } });
-  res.json({ versions });
-}));
+  r.get('/:id/versions', ah(async (req, res) => {
+    const versions = await repo.projects.versions(req.params.id, uid(req));
+    if (!versions) throw new HttpError(404, 'Projeto não encontrado');
+    res.json({ versions });
+  }));
 
-projectsRouter.post('/:id/versions', ah(async (req, res) => {
-  const p = await ownedProject(req.params.id, uid(req));
-  const { note } = z.object({ note: z.string().trim().max(200).optional() }).parse(req.body ?? {});
-  const v = await snapshot(p.id, validatePlan(p.plan).plan, note);
-  res.status(201).json({ version: { number: v.number, note: v.note, auto: v.auto, createdAt: v.createdAt } });
-}));
+  r.post('/:id/versions', ah(async (req, res) => {
+    const { note } = z.object({ note: z.string().trim().max(200).optional() }).parse(req.body ?? {});
+    const v = found(await repo.projects.snapshot(req.params.id, uid(req), note));
+    res.status(201).json({ version: v });
+  }));
 
-projectsRouter.get('/:id/versions/:n', ah(async (req, res) => {
-  await ownedProject(req.params.id, uid(req));
-  const v = await prisma.projectVersion.findUnique({ where: { projectId_number: { projectId: req.params.id, number: z.coerce.number().int().parse(req.params.n) } } });
-  if (!v) return res.status(404).json({ error: 'Versão não encontrada' });
-  res.json({ version: { number: v.number, note: v.note, auto: v.auto, createdAt: v.createdAt, plan: v.plan } });
-}));
+  r.get('/:id/versions/:n', ah(async (req, res) => {
+    const v = await repo.projects.version(req.params.id, uid(req), z.coerce.number().int().parse(req.params.n));
+    if (!v) throw new HttpError(404, 'Versão não encontrada');
+    res.json({ version: v });
+  }));
 
-projectsRouter.post('/:id/versions/:n/restore', ah(async (req, res) => {
-  await ownedProject(req.params.id, uid(req));
-  const p = await restoreVersion(req.params.id, z.coerce.number().int().parse(req.params.n));
-  res.json({ project: { ...meta(p), plan: p.plan } });
-}));
+  r.post('/:id/versions/:n/restore', ah(async (req, res) => {
+    const { baseRevision } = z.object({ baseRevision: Rev }).parse(req.body);
+    const p = await repo.projects.restore(req.params.id, uid(req), z.coerce.number().int().parse(req.params.n), baseRevision);
+    if (!p) throw new HttpError(404, 'Projeto ou versão não encontrados');
+    res.json({ project: full({ ...p, plan: validatePlan(p.plan).plan }) });
+  }));
+  return r;
+}

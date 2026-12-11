@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  FloorPlan, FloorPlanSchema, Wall, analyzeFloorPlan, emptyPlan, hasErrors, makeOpening, nearestWall,
+  FloorPlan, PlanSchema, Wall, analyzeFloorPlan, emptyPlan, hasErrors, makeOpening, nearestWall,
   polygonCentroid, segmentIntersection, signedArea, snapPoint,
 } from '../src';
 
@@ -8,7 +8,7 @@ const T = 0.15, H = 2.8;
 let n = 0;
 const wall = (a: [number, number], b: [number, number], t = T): Wall => ({ id: `w${n++}`, a, b, thickness: t, height: H });
 const poly = (pts: [number, number][], t = T): Wall[] => pts.map((p, i) => wall(p, pts[(i + 1) % pts.length], t));
-const plan = (walls: Wall[], openings: FloorPlan['openings'] = []): FloorPlan => ({ ...emptyPlan(), walls, openings });
+const plan = (walls: Wall[], openings: FloorPlan['openings'] = []): FloorPlan => ({ walls, openings });
 const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
 
 describe('vetores', () => {
@@ -150,9 +150,10 @@ describe('aberturas', () => {
 
 describe('schema e edição', () => {
   it('valida e rejeita planos inválidos', () => {
-    expect(FloorPlanSchema.safeParse(emptyPlan()).success).toBe(true);
-    expect(FloorPlanSchema.safeParse({ ...emptyPlan(), walls: [{ id: 'x', a: [0, 0], b: [NaN, 1], thickness: 0.15, height: 2.8 }] }).success).toBe(false);
-    expect(FloorPlanSchema.safeParse({ ...emptyPlan(), walls: [{ id: 'x', a: [0, 0], b: [1, 1], thickness: 5, height: 2.8 }] }).success).toBe(false);
+    const withWalls = (walls: unknown[]) => { const p = emptyPlan(); return { ...p, floors: [{ ...p.floors[0], walls }] }; };
+    expect(PlanSchema.safeParse(emptyPlan()).success).toBe(true);
+    expect(PlanSchema.safeParse(withWalls([{ id: 'x', a: [0, 0], b: [NaN, 1], thickness: 0.15, height: 2.8 }])).success).toBe(false);
+    expect(PlanSchema.safeParse(withWalls([{ id: 'x', a: [0, 0], b: [1, 1], thickness: 5, height: 2.8 }])).success).toBe(false);
   });
   it('snap em extremidade e na grade', () => {
     const p = plan([wall([0, 0], [4, 0])]);
